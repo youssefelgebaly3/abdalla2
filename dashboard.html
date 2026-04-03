@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="ar">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>التحكم في ESP32</title>
+    <style>
+        body { font-family: Arial; text-align: center; background: #f0f2f5; padding: 20px; }
+        .container { max-width: 500px; margin: auto; background: white; border-radius: 25px; padding: 25px; box-shadow: 0 10px 25px rgba(0,0,0,0.1); }
+        .status-box { background: #e9ecef; border-radius: 60px; padding: 15px; margin: 20px 0; font-size: 24px; font-weight: bold; }
+        .on-status { background-color: #28a745; color: white; }
+        .off-status { background-color: #dc3545; color: white; }
+        button { font-size: 28px; padding: 15px 35px; margin: 15px; border: none; border-radius: 60px; cursor: pointer; }
+        #btnOn { background-color: #28a745; color: white; }
+        #btnOff { background-color: #dc3545; color: white; }
+        #log { background: #1e1e2f; color: #0f0; border-radius: 15px; padding: 12px; text-align: left; height: 180px; overflow-y: auto; font-family: monospace; margin-top: 20px; }
+        .connected { color: green; } .disconnected { color: red; }
+    </style>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.0.1/mqttws31.min.js"></script>
+</head>
+<body>
+<div class="container">
+    <h2>💡 التحكم في ESP32 (GPIO13)</h2>
+    <div id="connStatus">⏳ جاري الاتصال...</div>
+    <div class="status-box" id="stateBox">🟡 غير معروف</div>
+    <button id="btnOn">🔛 تشغيل</button>
+    <button id="btnOff">⛔ إيقاف</button>
+    <div id="log">📜 سجل الأحداث:<br></div>
+</div>
+
+<script>
+    const BROKER = "broker.emqx.io";
+    const PORT = 8084;
+    const TOPIC_CONTROL = "esp13/control";
+    const TOPIC_STATUS = "esp13/status";
+
+    let client = null;
+    let connected = false;
+
+    const logDiv = document.getElementById('log');
+    const stateBox = document.getElementById('stateBox');
+    const connSpan = document.getElementById('connStatus');
+
+    function addLog(msg, isError = false) {
+        const p = document.createElement('div');
+        const time = new Date().toLocaleTimeString();
+        p.innerHTML = `[${time}] ${msg}`;
+        p.style.color = isError ? '#ff8888' : '#88ff88';
+        logDiv.appendChild(p);
+        p.scrollIntoView();
+        if (logDiv.children.length > 50) logDiv.removeChild(logDiv.children[1]);
+    }
+
+    function updateState(state) {
+        if (state === "ON") {
+            stateBox.innerHTML = "✅ الجهاز: شغال (ON)";
+            stateBox.className = "status-box on-status";
+        } else if (state === "OFF") {
+            stateBox.innerHTML = "❌ الجهاز: مطفى (OFF)";
+            stateBox.className = "status-box off-status";
+        }
+    }
+
+    function connectMQTT() {
+        const clientId = "web_" + Math.random().toString(36).substring(2, 10);
+        client = new Paho.MQTT.Client(BROKER, PORT, clientId);
+        
+        client.onConnectionLost = (resp) => {
+            connected = false;
+            connSpan.innerHTML = "🔴 غير متصل";
+            connSpan.className = "disconnected";
+            addLog("فقد الاتصال", true);
+        };
+        
+        client.onMessageArrived = (msg) => {
+            addLog(`📩 استقبل: ${msg.payloadString}`);
+            if (msg.destinationName === TOPIC_STATUS) {
+                if (msg.payloadString === "ON") updateState("ON");
+                else if (msg.payloadString === "OFF") updateState("OFF");
+            }
+        };
+        
+        const options = {
+            useSSL: true,   // wss:// على منفذ 8084
+            timeout: 10,
+            onSuccess: () => {
+                connected = true;
+                connSpan.innerHTML = "🟢 متصل بـ MQTT";
+                connSpan.className = "connected";
+                addLog("تم الاتصال بنجاح");
+                client.subscribe(TOPIC_STATUS, { onSuccess: () => addLog("اشتراك في الحالة") });
+            },
+            onFailure: (err) => {
+                connected = false;
+                connSpan.innerHTML = "🔴 فشل الاتصال";
+                connSpan.className = "disconnected";
+                addLog("فشل الاتصال: " + err.errorMessage, true);
+            }
+        };
+        client.connect(options);
+    }
+
+    function sendCommand(cmd) {
+        if (!connected) {
+            addLog("❌ لا يوجد اتصال بالخادم", true);
+            return;
+        }
+        const msg = new Paho.MQTT.Message(cmd);
+        msg.destinationName = TOPIC_CONTROL;
+        msg.retained = true;
+        client.send(msg);
+        addLog(`📤 أرسل: ${cmd} (retain)`);
+        if (cmd === "ON") updateState("ON");
+        else if (cmd === "OFF") updateState("OFF");
+    }
+
+    window.onload = () => {
+        connectMQTT();
+        document.getElementById('btnOn').onclick = () => sendCommand("ON");
+        document.getElementById('btnOff').onclick = () => sendCommand("OFF");
+    };
+</script>
+</body>
+</html>
